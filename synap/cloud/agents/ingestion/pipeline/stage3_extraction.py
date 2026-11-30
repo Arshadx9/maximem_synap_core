@@ -1478,6 +1478,15 @@ class Stage3Extractor:
             })
 
         raw_items = self._parse_merged_extraction(response)
+        known_types = {memory_type.value for memory_type in MemoryType}
+        if raw_items and not any(
+            str(item.get("type", "")).strip().lower() in known_types
+            or custom_categories.canonical_name(item.get("type")) in custom_names
+            for item in raw_items
+        ):
+            # Known but unrequested types are still filtered below; an all-unknown
+            # reply is malformed, not a valid empty extraction.
+            raise ValueError("Invalid LLM extraction response: no recognized memory types")
 
         # Assistant-recall profile: a second call that only hunts quotations.
         #
@@ -1547,12 +1556,17 @@ class Stage3Extractor:
         """
         data = self._loads_merged(response)
         if isinstance(data, dict):
-            items = data.get("extracted", [])
+            items = data.get("extracted")
         elif isinstance(data, list):
             items = data
         else:
-            items = []
-        return [it for it in items if isinstance(it, dict) and it.get("content")]
+            items = None
+        if not isinstance(items, list):
+            raise ValueError("Invalid LLM extraction response: expected an extracted list")
+        memories = [it for it in items if isinstance(it, dict) and it.get("content")]
+        if items and not memories:
+            raise ValueError("Invalid LLM extraction response: no valid memory items")
+        return memories
 
     @staticmethod
     def _or_default(raw: Dict[str, Any], key: str, default: Any) -> Any:
@@ -1886,7 +1900,11 @@ class Stage3Extractor:
         if parsed is not None:
             return parsed
         # Fall back to legacy line-based parser for backward compatibility
-        return self._parse_extraction_legacy(llm_response, memory_type)
+        legacy = self._parse_extraction_legacy(llm_response, memory_type)
+        if not any(isinstance(item.get("content"), str) and item["content"].strip()
+                   for item in legacy):
+            raise ValueError("Invalid LLM extraction response: neither JSON nor legacy format")
+        return legacy
 
     def _try_parse_json_extraction(
         self,
@@ -1993,6 +2011,9 @@ class Stage3Extractor:
                 memory["assertion_source"] = item["assertion_source"]
 
             memories.append(memory)
+
+        if raw and not memories:
+            raise ValueError("Invalid LLM extraction response: no valid memory items")
 
         logger.info(f"Stage 3: JSON extraction parse succeeded memories_count={len(memories)}")
         return memories
