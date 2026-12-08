@@ -151,6 +151,42 @@ class CompactionStorage:
         except Exception as e:
             logger.warning(f"Redis lock clear failed: {e}")
 
+    async def set_compaction_failed(self, conversation_id: str, error: str) -> None:
+        """Record the most recent failure for one hour (best effort)."""
+        conversation_id = coerce_conversation_id(conversation_id)
+        try:
+            r = await self._get_redis()
+            await r.setex(
+                f"compaction_failed:{conversation_id}",
+                3600,
+                json.dumps({
+                    "error_message": str(error),
+                    "failed_at": datetime.now(timezone.utc).isoformat(),
+                }),
+            )
+        except Exception as e:
+            logger.warning(f"Redis failure marker write failed: {e}")
+
+    async def get_compaction_failure(self, conversation_id: str) -> Optional[Dict[str, Any]]:
+        """Return the most recent failure marker, if present."""
+        conversation_id = coerce_conversation_id(conversation_id)
+        try:
+            r = await self._get_redis()
+            data = await r.get(f"compaction_failed:{conversation_id}")
+            return json.loads(data) if data else None
+        except Exception as e:
+            logger.warning(f"Redis failure marker read failed: {e}")
+            return None
+
+    async def clear_compaction_failed(self, conversation_id: str) -> None:
+        """Remove a failure marker after a successful compaction."""
+        conversation_id = coerce_conversation_id(conversation_id)
+        try:
+            r = await self._get_redis()
+            await r.delete(f"compaction_failed:{conversation_id}")
+        except Exception as e:
+            logger.warning(f"Redis failure marker clear failed: {e}")
+
     # ==========================================================================
     # Postgres Operations (Persistent Storage)
     # ==========================================================================
