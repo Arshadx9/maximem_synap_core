@@ -440,7 +440,9 @@ class CompactionManager(ICompactionManager):
                 latency_ms=int(total_latency),
             )
 
-        await self.storage.clear_compaction_failed(conversation_id)
+        await self.storage.clear_compaction_failed(
+            conversation_id, compacted_context.metadata.created_at
+        )
         return compacted_context
 
     def _continuable_record(
