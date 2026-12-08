@@ -438,7 +438,7 @@ class TestManager:
         manager, storage = manager_with(ScriptedLLM(FIRST_OUTPUT), monkeypatch)
         result = await manager.compact("c1", "inst", msgs(*FIRST_TURNS), force=True)
         storage.save.assert_awaited_once()
-        storage.clear_compaction_failed.assert_awaited_once_with("c1")
+        storage.clear_compaction_failed.assert_awaited_once_with("c1", result.metadata.created_at)
         assert result.context_block.startswith("## Conversation so far")
         assert result.narrative_summary.overview == result.context_block
         assert result.narrative_summary.factual_paragraph == "" == result.narrative_summary.conversational_paragraph
