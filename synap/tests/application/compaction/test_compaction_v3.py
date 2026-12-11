@@ -478,7 +478,8 @@ class TestManager:
         manager, storage = manager_with(ScriptedLLM(), monkeypatch, existing=existing)
         assert await manager.compact("c1", "inst", msgs(*FIRST_TURNS), force=True) is existing
         storage.save.assert_not_called()
-        storage.clear_compaction_failed.assert_not_awaited()
+        storage.clear_compaction_failed.assert_awaited_once()
+        assert storage.clear_compaction_failed.await_args.args[0] == "c1"
 
     @pytest.mark.asyncio
     async def test_a_failed_update_stores_nothing(self, monkeypatch):

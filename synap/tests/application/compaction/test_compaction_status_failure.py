@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from synap.cloud.application.compaction.storage import CompactionStorage, _epoch_microseconds
+from synap.cloud.application.compaction import manager as compaction_manager
 from synap.cloud.application.sdk_api import sdk_compaction, sdk_context
 from synap.cloud.shared.conversation_id_norm import coerce_conversation_id
 
@@ -160,3 +161,32 @@ async def test_older_success_cannot_clear_newer_failure(monkeypatch):
         CID, auth=SimpleNamespace(instance_id="instance-1"), session=object()
     )
     assert response.status == "failed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("early_return", ["not_due", "no_new_turns", "under_min_span"])
+async def test_retry_returning_existing_clears_prior_failure(monkeypatch, early_return):
+    storage = CompactionStorage()
+    storage._redis = FakeRedis()
+    existing = _compacted(datetime.now(timezone.utc) - timedelta(minutes=1))
+    storage.get_latest = AsyncMock(return_value=existing)
+    await storage.set_compaction_failed(CID, "previous attempt failed")
+
+    manager = compaction_manager.CompactionManager.__new__(compaction_manager.CompactionManager)
+    manager.storage = storage
+    manager.budget_for = lambda *args, **kwargs: object()
+    manager.should_compact = lambda *args, **kwargs: (False, None)
+    manager._continuable_record = lambda *args: (object(), 0)
+    monkeypatch.setattr(compaction_manager, "order_messages", lambda messages: messages)
+
+    messages = [SimpleNamespace(token_count=1)] if early_return == "under_min_span" else []
+    result = await manager._compact(
+        conversation_id=CID,
+        instance_id="instance-1",
+        messages=messages,
+        config=SimpleNamespace(),
+        force=early_return != "not_due",
+    )
+
+    assert result is existing
+    assert await storage.get_compaction_failure(CID) is None

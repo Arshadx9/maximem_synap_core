@@ -287,6 +287,7 @@ class CompactionManager(ICompactionManager):
             (and not forced) and nothing is stored yet.
         """
         start_time = time.time()
+        attempt_started_at = datetime.now(timezone.utc)
 
         if config is None:
             config = await self._load_config(instance_id)
@@ -308,6 +309,7 @@ class CompactionManager(ICompactionManager):
             if not should:
                 if existing:
                     logger.info(f"Compaction not needed for {conversation_id}, returning existing")
+                    await self.storage.clear_compaction_failed(conversation_id, attempt_started_at)
                     return existing
                 # Not due, and nothing stored yet. This used to fall through and
                 # compact anyway, at any size: the first read of a conversation
@@ -327,6 +329,7 @@ class CompactionManager(ICompactionManager):
         new_messages = messages[covered:]
         if record is not None and not new_messages:
             logger.info(f"No new turns for {conversation_id} since its last compaction")
+            await self.storage.clear_compaction_failed(conversation_id, attempt_started_at)
             return existing  # type: ignore[return-value]
         if not new_messages:
             raise CompactionError(f"Nothing to compact for {conversation_id}: no messages")
@@ -334,6 +337,7 @@ class CompactionManager(ICompactionManager):
             # A developer-triggered compaction follows the same rule: too few
             # new tokens to be worth folding, so the stored record stands.
             logger.info(f"Forced compaction of {conversation_id} skipped: under {MIN_SPAN_TOKENS} new tokens")
+            await self.storage.clear_compaction_failed(conversation_id, attempt_started_at)
             return existing  # type: ignore[return-value]
 
         logger.info(
